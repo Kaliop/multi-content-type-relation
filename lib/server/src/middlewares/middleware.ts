@@ -1,5 +1,6 @@
+import { pick } from 'lodash/fp';
 import { getPluginConfiguration, log } from '../utils';
-import type { Context, StrapiResponse, AnyEntity } from '../interface';
+import type { Context, LinkedEntry, StrapiResponse, AnyEntity } from '../interface';
 import {
   collectMctrValues,
   flattenObj,
@@ -95,6 +96,7 @@ export default async (ctx, next) => {
 
   const context: Context = {
     configuration,
+    auth: ctx.state.auth,
     status: getStatus(ctx.request.query),
     skipDeep,
     populatePaths: skipDeep ? parsePopulatePaths(ctx.request.query?.mctrPopulate) : []
@@ -210,30 +212,39 @@ const hydrateMRCT = async (
         .then(async (response) => {
           if (!response) return { uid, response };
 
+          const source = pick(['documentId', 'locale', 'publishedAt'], response);
+          const sanitizedResponse = (await strapi.contentAPI.sanitize.output(
+            response,
+            strapi.contentTypes[uid],
+            { auth: context.auth }
+          )) as AnyEntity;
+
           if (
             configuration.recursive.enabled &&
             currentDepth < configuration.recursive.maxDepth
           ) {
             // Entity service serve the content flattened, so we need to rebuild the API format for the hydrate recursion
             const hydratedResponse = await hydrateMRCT(
-              response as unknown as AnyEntity, //TODO: fix me
+              sanitizedResponse,
               currentDepth + 1,
               context
             );
 
             return {
               uid,
+              source,
               response: {
-                documentId: response.documentId,
+                documentId: source.documentId,
                 ...hydratedResponse
               }
             };
           } else {
             return {
               uid,
+              source,
               response: {
-                documentId: response.documentId,
-                ...response
+                documentId: source.documentId,
+                ...sanitizedResponse
               }
             };
           }
@@ -245,7 +256,7 @@ const hydrateMRCT = async (
 
   const linkedEntries: any[] = await Promise.all(promises);
 
-  const filteredLinkedEntries: { uid: string; response: AnyEntity }[] =
+  const filteredLinkedEntries: LinkedEntry[] =
     linkedEntries
       .filter((linkedEntry) => Boolean(linkedEntry.response))
       .filter((linkedEntry) => {
@@ -255,7 +266,7 @@ const hydrateMRCT = async (
         if (!contentTypeConfiguration.options?.draftAndPublish) return true;
         if (context.status === 'draft') return true;
 
-        return typeof linkedEntry.response?.publishedAt === 'string';
+        return typeof linkedEntry.source.publishedAt === 'string';
       });
 
   for (const key of Array.from(eligibleProperties)) {
@@ -273,14 +284,14 @@ const hydrateMRCT = async (
         matchingContent = filteredLinkedEntries.find(
           (linkedEntry) =>
             item.uid === linkedEntry.uid &&
-            item.documentId === linkedEntry.response.documentId &&
-            item.locale === linkedEntry.response.locale
+            item.documentId === linkedEntry.source.documentId &&
+            item.locale === linkedEntry.source.locale
         );
       } else {
         matchingContent = filteredLinkedEntries.find(
           (linkedEntry) =>
             item.uid === linkedEntry.uid &&
-            item.documentId === linkedEntry.response.documentId
+            item.documentId === linkedEntry.source.documentId
         );
       }
 

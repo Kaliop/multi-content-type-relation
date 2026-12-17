@@ -41,12 +41,19 @@ export type AnyEntity = {
   [key: string]: any;
 };
 
+export type LinkedEntry = {
+  uid: string;
+  source: { documentId: string; locale?: string; publishedAt?: string };
+  response: AnyEntity;
+};
+
 export type StrapiResponse = {
   data: AnyEntity | AnyEntity[];
 };
 
 export type Context = {
   configuration: Configuration;
+  auth: unknown;
   // version of the linked contents to hydrate, the same as the main content's
   status: 'draft' | 'published';
   skipDeep: boolean;
